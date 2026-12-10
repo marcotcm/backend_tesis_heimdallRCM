@@ -38,6 +38,8 @@ venv.bak/
 .env
 .env.*
 !.env.example
+edge-agent/config.yaml
+!edge-agent/config.example.yaml
 credenciales*.txt
 *secret*
 !core/security.py

@@ -1,8 +1,10 @@
 -- =================================================================================
 -- HEIMDALL RCM — ESQUEMA COMPLETO DE BASE DE DATOS (PostgreSQL / Supabase)
 -- Ordenado estrictamente por dependencias de llaves foráneas.
--- Sincronizado con los 14 modelos ORM SQLAlchemy del backend.
+-- Sincronizado con los 18 modelos ORM SQLAlchemy (incluye MRO, Costos e ISA-18.2).
 -- =================================================================================
+
+CREATE EXTENSION IF NOT EXISTS pgcrypto;
 
 -- =================================================================================
 -- 0. TIPOS ENUMERADOS (ENUMS)
@@ -228,6 +230,11 @@ CREATE TABLE public.work_orders (
   started_at timestamp with time zone,
   completed_at timestamp with time zone,
   technician_notes text,
+  labor_hours numeric(10, 2) DEFAULT 0,
+  labor_cost numeric(12, 2) DEFAULT 0,
+  parts_cost numeric(12, 2) DEFAULT 0,
+  downtime_hours numeric(10, 2) DEFAULT 0,
+  estimated_downtime_cost numeric(12, 2) DEFAULT 0,
   created_by uuid NOT NULL,
   created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -328,6 +335,99 @@ CREATE TABLE public.ai_corrections (
 );
 
 -- =================================================================================
+-- 15. TABLA: spare_parts (Catálogo e Inventario de Repuestos MRO)
+-- =================================================================================
+CREATE TABLE public.spare_parts (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  sku character varying(80) NOT NULL UNIQUE,
+  name character varying(200) NOT NULL,
+  description text,
+  category character varying(80) NOT NULL DEFAULT 'General',
+  unit_of_measure character varying(30) NOT NULL DEFAULT 'unidad',
+  stock_qty numeric(12, 2) NOT NULL DEFAULT 0 CHECK (stock_qty >= 0),
+  min_stock_qty numeric(12, 2) NOT NULL DEFAULT 0 CHECK (min_stock_qty >= 0),
+  unit_cost numeric(12, 2) NOT NULL DEFAULT 0 CHECK (unit_cost >= 0),
+  warehouse_location character varying(120),
+  supplier character varying(160),
+  taxonomy_id uuid,
+  is_active boolean NOT NULL DEFAULT true,
+  created_by uuid,
+  created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  CONSTRAINT spare_parts_pkey PRIMARY KEY (id),
+  CONSTRAINT spare_parts_taxonomy_fkey FOREIGN KEY (taxonomy_id) REFERENCES public.equipment_taxonomy(id) ON DELETE SET NULL,
+  CONSTRAINT spare_parts_created_by_fkey FOREIGN KEY (created_by) REFERENCES public.users(id) ON DELETE SET NULL
+);
+
+-- =================================================================================
+-- 16. TABLA: work_order_parts (Consumo de Repuestos por Orden de Trabajo)
+-- =================================================================================
+CREATE TABLE public.work_order_parts (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  work_order_id uuid NOT NULL,
+  spare_part_id uuid NOT NULL,
+  quantity_used numeric(12, 2) NOT NULL CHECK (quantity_used > 0),
+  unit_cost_snapshot numeric(12, 2) NOT NULL DEFAULT 0,
+  total_cost numeric(12, 2) NOT NULL DEFAULT 0,
+  notes text,
+  recorded_by uuid,
+  created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  CONSTRAINT work_order_parts_pkey PRIMARY KEY (id),
+  CONSTRAINT work_order_parts_wo_fkey FOREIGN KEY (work_order_id) REFERENCES public.work_orders(id) ON DELETE CASCADE,
+  CONSTRAINT work_order_parts_part_fkey FOREIGN KEY (spare_part_id) REFERENCES public.spare_parts(id) ON DELETE RESTRICT,
+  CONSTRAINT work_order_parts_user_fkey FOREIGN KEY (recorded_by) REFERENCES public.users(id) ON DELETE SET NULL
+);
+
+-- =================================================================================
+-- 17. TABLA: industrial_alarms (Consola y Máquina de Estados ISA-18.2)
+-- =================================================================================
+CREATE TABLE public.industrial_alarms (
+  id uuid NOT NULL DEFAULT gen_random_uuid(),
+  equipment_id uuid NOT NULL,
+  metric_key character varying(80) NOT NULL,
+  state character varying(24) NOT NULL DEFAULT 'ACTIVE_UNACK',
+  priority character varying(16) NOT NULL DEFAULT 'P2_HIGH',
+  message text NOT NULL,
+  trigger_value numeric(12, 3),
+  threshold_value numeric(12, 3),
+  occurrence_count integer NOT NULL DEFAULT 1,
+  acknowledged_by uuid,
+  acknowledged_at timestamp with time zone,
+  ack_notes text,
+  shelved_until timestamp with time zone,
+  triggered_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_seen_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  cleared_at timestamp with time zone,
+  created_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  CONSTRAINT industrial_alarms_pkey PRIMARY KEY (id),
+  CONSTRAINT industrial_alarms_equip_fkey FOREIGN KEY (equipment_id) REFERENCES public.equipments(id) ON DELETE CASCADE,
+  CONSTRAINT industrial_alarms_ack_user_fkey FOREIGN KEY (acknowledged_by) REFERENCES public.users(id) ON DELETE SET NULL
+);
+
+-- =================================================================================
+-- 18. TABLA: equipment_metrics_hourly (Rollups Time-Series Pre-Agregados por Hora)
+-- =================================================================================
+CREATE TABLE public.equipment_metrics_hourly (
+  equipment_id uuid NOT NULL,
+  bucket_hour timestamp with time zone NOT NULL,
+  sample_count integer NOT NULL DEFAULT 0,
+  avg_vibration numeric(10, 3),
+  max_vibration numeric(10, 3),
+  avg_temperature numeric(10, 3),
+  max_temperature numeric(10, 3),
+  avg_pressure numeric(10, 3),
+  max_pressure numeric(10, 3),
+  updated_at timestamp with time zone NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+  CONSTRAINT equipment_metrics_hourly_pkey PRIMARY KEY (equipment_id, bucket_hour),
+  CONSTRAINT equipment_metrics_hourly_equip_fkey FOREIGN KEY (equipment_id) REFERENCES public.equipments(id) ON DELETE CASCADE
+);
+
+-- =================================================================================
 -- ÍNDICES DE RENDIMIENTO GLOBALES
 -- =================================================================================
 CREATE INDEX idx_equipments_tag ON public.equipments (tag_number);
@@ -337,6 +437,7 @@ CREATE INDEX idx_wo_assigned ON public.work_orders (assigned_to);
 CREATE INDEX idx_wo_maintenance ON public.work_orders (maintenance_id);
 CREATE INDEX idx_metrics_equipment ON public.equipment_metrics_history (equipment_id);
 CREATE INDEX idx_metrics_date ON public.equipment_metrics_history (recorded_at);
+CREATE INDEX idx_metrics_history_eq_ts ON public.equipment_metrics_history (equipment_id, recorded_at DESC);
 CREATE INDEX idx_failures_equipment ON public.failure_history (equipment_id);
 CREATE INDEX idx_maint_hist_equip ON public.maintenance_history (equipment_id);
 CREATE INDEX idx_fmea_equipment ON public.fmea_analyses (equipment_id);
@@ -345,3 +446,11 @@ CREATE INDEX idx_ai_recs_equipment ON public.ai_recommendations (equipment_id);
 CREATE INDEX idx_ai_recs_status ON public.ai_recommendations (status);
 CREATE INDEX idx_notifications_user ON public.notifications (user_id);
 CREATE INDEX idx_user_push_tokens_user_active ON public.user_push_tokens (user_id) WHERE is_active = true;
+CREATE INDEX idx_spare_parts_sku ON public.spare_parts (sku);
+CREATE INDEX idx_spare_parts_taxonomy ON public.spare_parts (taxonomy_id);
+CREATE INDEX idx_spare_parts_active ON public.spare_parts (is_active);
+CREATE INDEX idx_work_order_parts_wo ON public.work_order_parts (work_order_id);
+CREATE INDEX idx_work_order_parts_part ON public.work_order_parts (spare_part_id);
+CREATE INDEX idx_industrial_alarms_state ON public.industrial_alarms (state, priority, triggered_at DESC);
+CREATE INDEX idx_industrial_alarms_eq_metric ON public.industrial_alarms (equipment_id, metric_key, state);
+CREATE INDEX idx_metrics_hourly_bucket ON public.equipment_metrics_hourly (equipment_id, bucket_hour DESC);

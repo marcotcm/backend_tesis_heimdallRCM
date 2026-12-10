@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     # Clave de API para Google Gemini (Capa Cognitiva Predictiva y Chatbot RCM)
     GEMINI_API_KEY: Optional[str] = None
 
+    # Llave opcional Machine-to-Machine para gateways Edge IoT (cabecera X-IoT-Key)
+    IOT_INGEST_API_KEY: Optional[str] = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         case_sensitive=True,

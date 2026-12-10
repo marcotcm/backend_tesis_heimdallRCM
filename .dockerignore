@@ -20,6 +20,7 @@ htmlcov/
 # Variables de entorno y credenciales locales
 .env
 .env.*
+edge-agent/config.yaml
 credenciales*.txt
 
 # Datasets pesados de entrenamiento y volcados locales (solo se requieren los .pkl en producción)
