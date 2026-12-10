@@ -1,0 +1,39 @@
+# Git y control de versiones
+.git
+.gitignore
+.github
+
+# Entornos virtuales y cachés Python
+venv/
+.venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Variables de entorno y credenciales locales
+.env
+.env.*
+credenciales*.txt
+
+# Datasets pesados de entrenamiento y volcados locales (solo se requieren los .pkl en producción)
+dataset_*.csv
+/a
+digest.txt
+*digest*.txt
+gitingest*.txt
+*.log
+
+# IDEs y sistema operativo
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
+~$*
